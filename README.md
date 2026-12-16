@@ -129,10 +129,33 @@ curl "http://127.0.0.1:8000/events?service=billing-worker&type=deployment"
 ]
 ```
 
+## Dashboard
+
+The root route renders the same data as a plain HTML page: one row per service with counts and the last deployment, then the 10 most recent events. It reads from the store and writes nothing.
+
+```bash
+curl http://127.0.0.1:8000/
+```
+
+Captured from a real run against the seeded data (the services table; the page continues with a recent events table in the same shape):
+
+```html
+<h2>Services</h2>
+<table>
+<tr><th>Service</th><th>Repository</th><th>Events</th><th>Pushes</th><th>Deployments</th><th>Last activity</th><th>Last deployment</th></tr>
+<tr><td>billing-worker</td><td>northwind-labs/billing-worker</td><td>4</td><td>2</td><td>1</td><td>2026-11-12T09:30:00Z</td><td class="status-failure">production (failure)</td></tr>
+<tr><td>checkout-api</td><td>acme-platform/checkout-api</td><td>5</td><td>2</td><td>2</td><td>2026-11-11T09:12:00Z</td><td class="status-success">production (success)</td></tr>
+<tr><td>storefront-web</td><td>acme-platform/storefront-web</td><td>4</td><td>2</td><td>1</td><td>2026-11-12T13:18:00Z</td><td class="status-success">production (success)</td></tr>
+</table>
+```
+
+The page is built with the standard library `html` module only, no template dependency. Every value is escaped, so a repository or summary containing markup renders as text, and a failed deployment shows in red through the `status-failure` class. With no events stored, the page says so instead of showing empty tables.
+
 ## Endpoints
 
 | Route | What it returns |
 | --- | --- |
+| GET / | Dashboard page: services table and 10 most recent events |
 | GET /health | {"status": "ok"} |
 | POST /webhooks/github | Stores one event, or returns a clear ignored response |
 | GET /services | Every known service with counts and last deployment |
@@ -164,10 +187,9 @@ The webhook endpoint reads the event type from the X-GitHub-Event header. It han
 pytest
 ```
 
-13 tests cover signature accept and reject, one test per event type, the ignored responses, the services view against the full seed set, service detail, the 404 case, and the event filters.
+18 tests cover signature accept and reject, one test per event type, the ignored responses, the services view against the full seed set, service detail, the 404 case, the event filters, and the dashboard page: seeded services and counts, the empty store, the read-only check, and HTML escaping.
 
 ## Roadmap
 
 1. Postgres storage behind the same store interface.
-2. A simple dashboard page that renders the services view.
-3. Deployment frequency and lead time metrics per service.
+2. Deployment frequency and lead time metrics per service.

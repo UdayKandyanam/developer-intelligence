@@ -3,7 +3,9 @@ import hmac
 import os
 
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse
 
+from .dashboard import render_dashboard
 from .normalize import normalize_deployment, normalize_push, normalize_repository
 from .store import Store
 
@@ -23,6 +25,11 @@ def verify_signature(secret, body, signature_header):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard():
+    return render_dashboard(store.list_services(), store.list_events(limit=10))
 
 
 @app.post("/webhooks/github")
