@@ -69,6 +69,14 @@ def services():
     return store.list_services()
 
 
+@app.get("/services/{name}/metrics")
+def service_metrics(name: str):
+    metrics = store.service_metrics(name)
+    if metrics is None:
+        raise HTTPException(status_code=404, detail=f"Unknown service '{name}'")
+    return metrics
+
+
 @app.get("/services/{name}")
 def service_detail(name: str):
     service = store.get_service(name)

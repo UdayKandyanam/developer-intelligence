@@ -8,6 +8,8 @@ nothing: every value on the page comes from a read of the store.
 
 import html
 
+from .metrics import format_lead_time
+
 _CSS = """
 body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 960px;
        padding: 0 1rem; color: #111; }
@@ -39,6 +41,14 @@ def _deployment_cell(service):
     return f"<td{cls}>{_esc(text)}</td>"
 
 
+def _metrics_cells(service):
+    metrics = service.get("metrics") or {}
+    frequency = metrics.get("deployment_frequency_per_day")
+    frequency_cell = f"{frequency:.2f}" if frequency is not None else ""
+    lead_time = format_lead_time(metrics.get("median_lead_time_seconds"))
+    return f"<td>{_esc(frequency_cell)}</td><td>{_esc(lead_time)}</td>"
+
+
 def render_dashboard(services, events):
     """Render the dashboard page for the given services and recent events."""
     if services:
@@ -51,6 +61,7 @@ def render_dashboard(services, events):
             f"<td>{s['deployment_count']}</td>"
             f"<td>{_esc(s.get('last_activity'))}</td>"
             f"{_deployment_cell(s)}"
+            f"{_metrics_cells(s)}"
             "</tr>"
             for s in services
         )
@@ -58,7 +69,8 @@ def render_dashboard(services, events):
             "<table>\n"
             "<tr><th>Service</th><th>Repository</th><th>Events</th>"
             "<th>Pushes</th><th>Deployments</th><th>Last activity</th>"
-            "<th>Last deployment</th></tr>\n"
+            "<th>Last deployment</th><th>Deploys/day (7d)</th>"
+            "<th>Median lead time</th></tr>\n"
             f"{rows}\n</table>"
         )
     else:

@@ -1,6 +1,6 @@
 # Developer Intelligence Platform
 
-A small event-driven pipeline I built to answer a simple question: what is happening across my services right now? GitHub sends webhook events, the service normalizes them into one store, and a read API serves a per-service view of recent activity: pushes, deployments, and the last deployment result.
+A small event-driven pipeline I built to answer a simple question: what is happening across my services right now? GitHub sends webhook events, the service normalizes them into one store, and a read API serves a per-service view of recent activity: pushes, deployments, and the last deployment result. A metrics endpoint reports deployment frequency and lead time per service over the trailing seven days.
 
 All sample data is synthetic. The repositories (checkout-api, storefront-web, billing-worker), the orgs, and the people in the seed data are invented.
 
@@ -74,7 +74,16 @@ curl http://127.0.0.1:8000/services
         "deployment_count": 1,
         "last_activity": "2026-11-12T09:30:00Z",
         "last_deployment_environment": "production",
-        "last_deployment_status": "failure"
+        "last_deployment_status": "failure",
+        "metrics": {
+            "window_days": 7,
+            "window_end": "2026-11-12T09:30:00Z",
+            "deployments_in_window": 0,
+            "deployment_frequency_per_day": 0.0,
+            "median_lead_time_seconds": null,
+            "lead_time_samples": 0,
+            "pushes_without_deployment": 1
+        }
     },
     {
         "service": "checkout-api",
@@ -84,7 +93,16 @@ curl http://127.0.0.1:8000/services
         "deployment_count": 2,
         "last_activity": "2026-11-11T09:12:00Z",
         "last_deployment_environment": "production",
-        "last_deployment_status": "success"
+        "last_deployment_status": "success",
+        "metrics": {
+            "window_days": 7,
+            "window_end": "2026-11-11T09:12:00Z",
+            "deployments_in_window": 2,
+            "deployment_frequency_per_day": 0.29,
+            "median_lead_time_seconds": 2280,
+            "lead_time_samples": 1,
+            "pushes_without_deployment": 1
+        }
     },
     {
         "service": "storefront-web",
@@ -94,7 +112,16 @@ curl http://127.0.0.1:8000/services
         "deployment_count": 1,
         "last_activity": "2026-11-12T13:18:00Z",
         "last_deployment_environment": "production",
-        "last_deployment_status": "success"
+        "last_deployment_status": "success",
+        "metrics": {
+            "window_days": 7,
+            "window_end": "2026-11-12T13:18:00Z",
+            "deployments_in_window": 1,
+            "deployment_frequency_per_day": 0.14,
+            "median_lead_time_seconds": 74340,
+            "lead_time_samples": 1,
+            "pushes_without_deployment": 1
+        }
     }
 ]
 ```
@@ -142,14 +169,36 @@ Captured from a real run against the seeded data (the services table; the page c
 ```html
 <h2>Services</h2>
 <table>
-<tr><th>Service</th><th>Repository</th><th>Events</th><th>Pushes</th><th>Deployments</th><th>Last activity</th><th>Last deployment</th></tr>
-<tr><td>billing-worker</td><td>northwind-labs/billing-worker</td><td>4</td><td>2</td><td>1</td><td>2026-11-12T09:30:00Z</td><td class="status-failure">production (failure)</td></tr>
-<tr><td>checkout-api</td><td>acme-platform/checkout-api</td><td>5</td><td>2</td><td>2</td><td>2026-11-11T09:12:00Z</td><td class="status-success">production (success)</td></tr>
-<tr><td>storefront-web</td><td>acme-platform/storefront-web</td><td>4</td><td>2</td><td>1</td><td>2026-11-12T13:18:00Z</td><td class="status-success">production (success)</td></tr>
+<tr><th>Service</th><th>Repository</th><th>Events</th><th>Pushes</th><th>Deployments</th><th>Last activity</th><th>Last deployment</th><th>Deploys/day (7d)</th><th>Median lead time</th></tr>
+<tr><td>billing-worker</td><td>northwind-labs/billing-worker</td><td>4</td><td>2</td><td>1</td><td>2026-11-12T09:30:00Z</td><td class="status-failure">production (failure)</td><td>0.00</td><td></td></tr>
+<tr><td>checkout-api</td><td>acme-platform/checkout-api</td><td>5</td><td>2</td><td>2</td><td>2026-11-11T09:12:00Z</td><td class="status-success">production (success)</td><td>0.29</td><td>38m</td></tr>
+<tr><td>storefront-web</td><td>acme-platform/storefront-web</td><td>4</td><td>2</td><td>1</td><td>2026-11-12T13:18:00Z</td><td class="status-success">production (success)</td><td>0.14</td><td>20h 39m</td></tr>
 </table>
 ```
 
 The page is built with the standard library `html` module only, no template dependency. Every value is escaped, so a repository or summary containing markup renders as text, and a failed deployment shows in red through the `status-failure` class. With no events stored, the page says so instead of showing empty tables.
+
+## Metrics
+
+`GET /services/{name}/metrics` reports deployment frequency and lead time for one service, computed from the events already in the store. Both numbers cover the trailing seven days ending at the service's most recent event, not at the current clock, so seeded data shows real numbers instead of zeros. A deployment counts toward frequency unless its status is recorded as a failure; a plain deployment event with no status still counts. Lead time is the time from a push on main to the next counted deployment after it, and the median is reported in seconds. Pushes on other branches are left out, since the store cannot tell whether that branch was ever merged, and a push with no later deployment is counted in `pushes_without_deployment` instead of getting a lead time. The same two numbers appear in the dashboard table and in each service's `metrics` field.
+
+```bash
+curl http://127.0.0.1:8000/services/checkout-api/metrics
+```
+
+```json
+{
+    "window_days": 7,
+    "window_end": "2026-11-11T09:12:00Z",
+    "deployments_in_window": 2,
+    "deployment_frequency_per_day": 0.29,
+    "median_lead_time_seconds": 2280,
+    "lead_time_samples": 1,
+    "pushes_without_deployment": 1
+}
+```
+
+checkout-api deployed twice in the window, once to staging and once to production, so it shows 0.29 deploys per day. Its one measured push took 38 minutes to reach a deployment. billing-worker shows the other side: its only deployment in the window failed, so frequency is 0 and there is no median lead time to report.
 
 ## Endpoints
 
@@ -160,6 +209,7 @@ The page is built with the standard library `html` module only, no template depe
 | POST /webhooks/github | Stores one event, or returns a clear ignored response |
 | GET /services | Every known service with counts and last deployment |
 | GET /services/{name} | One service plus its 20 most recent events (404 when unknown) |
+| GET /services/{name}/metrics | Deployment frequency and lead time for one service (404 when unknown) |
 | GET /events | Most recent 50 events, optional service and type filters |
 
 The webhook endpoint reads the event type from the X-GitHub-Event header. It handles push, deployment, and repository events. For repository events only the created action is stored; other actions get an ignored response that says why. Unknown event types get the same treatment.
@@ -187,9 +237,8 @@ The webhook endpoint reads the event type from the X-GitHub-Event header. It han
 pytest
 ```
 
-18 tests cover signature accept and reject, one test per event type, the ignored responses, the services view against the full seed set, service detail, the 404 case, the event filters, and the dashboard page: seeded services and counts, the empty store, the read-only check, and HTML escaping.
+29 tests cover signature accept and reject, one test per event type, the ignored responses, the services view against the full seed set, service detail, the 404 case, the event filters, and the dashboard page: seeded services and counts, the empty store, the read-only check, and HTML escaping. The metrics tests cover the frequency count, the median lead time, the seven day window cutoff, branch pushes left out of lead time, pushes with no later deployment, the empty store, the metrics endpoint against the seeded data for all three services, the 404 case, metrics in the service detail, and the metrics columns on the dashboard.
 
 ## Roadmap
 
 1. Postgres storage behind the same store interface.
-2. Deployment frequency and lead time metrics per service.

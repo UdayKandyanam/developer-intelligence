@@ -1,6 +1,8 @@
 import sqlite3
 from datetime import datetime, timezone
 
+from .metrics import compute_metrics
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -89,8 +91,19 @@ class Store:
         for row in rows:
             service = dict(row)
             service.update(self._last_deployment(service["service"]))
+            service["metrics"] = self.service_metrics(service["service"])
             services.append(service)
         return services
+
+    def service_metrics(self, name, window_days=7):
+        """Deployment frequency and lead time for one service, or None
+        when the service has no events."""
+        rows = self.conn.execute(
+            "SELECT * FROM events WHERE service = ? ORDER BY id", (name,)
+        ).fetchall()
+        if not rows:
+            return None
+        return compute_metrics([dict(row) for row in rows], window_days)
 
     def get_service(self, name):
         for service in self.list_services():
