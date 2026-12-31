@@ -16,7 +16,7 @@ POST /webhooks/github  ->  verify signature (when a secret is set)
 Normalize: service name from the repository, one summary sentence per event
         |
         v
-Store: one row per event in SQLite
+Store: one row per event in SQLite, or in Postgres when DATABASE_URL is set
         |
         v
 Read API: GET /services, GET /services/{name}, GET /events
@@ -200,6 +200,47 @@ curl http://127.0.0.1:8000/services/checkout-api/metrics
 
 checkout-api deployed twice in the window, once to staging and once to production, so it shows 0.29 deploys per day. Its one measured push took 38 minutes to reach a deployment. billing-worker shows the other side: its only deployment in the window failed, so frequency is 0 and there is no median lead time to report.
 
+## Postgres storage
+
+The same store interface runs against Postgres when DATABASE_URL is set. Install the postgres extra, point the variable at the database, and start the server the same way:
+
+```bash
+pip install -e ".[postgres]"
+DATABASE_URL=postgresql://devintel:devintel@127.0.0.1:5432/devintel_demo uvicorn developer_intelligence.main:app --port 8000
+```
+
+The seed script and the read API work unchanged. Captured from a real run against Postgres 16, seeded the same way as the SQLite quick start:
+
+```bash
+python scripts/seed.py
+curl http://127.0.0.1:8000/services/checkout-api/metrics
+```
+
+```text
+Sent 13 events to http://127.0.0.1:8000
+```
+
+```json
+{
+    "window_days": 7,
+    "window_end": "2026-11-11T09:12:00Z",
+    "deployments_in_window": 2,
+    "deployment_frequency_per_day": 0.29,
+    "median_lead_time_seconds": 2280,
+    "lead_time_samples": 1,
+    "pushes_without_deployment": 1
+}
+```
+
+The numbers match the SQLite run exactly, which is the point: the store changed, the answers did not. A direct check on the database confirms the 13 events landed in Postgres:
+
+```text
+$ psql -d devintel_demo -t -c "SELECT count(*) FROM events;"
+    13
+```
+
+The Postgres store lives in `developer_intelligence/postgres_store.py`, beside the SQLite store in `store.py`. Both expose add_event, list_events, list_services, service_metrics, and get_service with the same shapes. The only SQL differences are the ones Postgres forces: `%s` placeholders, an identity column with RETURNING id, and COUNT FILTER for the service counts. The Postgres tests in `tests/test_postgres_store.py` run against a real server and skip when `DEVELOPER_INTELLIGENCE_TEST_DATABASE_URL` is unset, so the default suite stays server-free. One connection per store, autocommit on, no pool: fine for a demo, not for real traffic.
+
 ## Endpoints
 
 | Route | What it returns |
@@ -216,7 +257,7 @@ The webhook endpoint reads the event type from the X-GitHub-Event header. It han
 
 ## Design choices
 
-**SQLite now, Postgres later.** Storage uses the standard library sqlite3 module. The schema sticks to standard types and plain SQL, and the services view is built from aggregation queries, so moving to Postgres later is a connection change rather than a rewrite. Set DATABASE_PATH to choose the database file; it defaults to events.db.
+**SQLite by default, Postgres when DATABASE_URL is set.** Storage uses the standard library sqlite3 module unless DATABASE_URL is set, in which case the same interface runs against Postgres through psycopg (install with `pip install -e ".[postgres]"`). The schema is the same table in both: one row per event, an index on service. The Postgres queries differ only where the two databases differ: `%s` placeholders, an identity column with RETURNING id instead of AUTOINCREMENT, and COUNT FILTER for the service counts. Set DATABASE_PATH to choose the SQLite file; it defaults to events.db. The limits below still apply to either store: one connection per store, no pool, so this is a demo setup, not a production one.
 
 **Signature verification.** When the WEBHOOK_SECRET environment variable is set, every webhook must carry a valid X-Hub-Signature-256 HMAC header or it is rejected with 401. When the variable is unset, signatures are not checked. That is convenient on a laptop and unsafe on a public URL, so set the secret anywhere beyond local testing. The seed script signs its payloads when the same variable is set in its environment.
 
@@ -229,7 +270,7 @@ The webhook endpoint reads the event type from the X-GitHub-Event header. It han
 - No authentication on the read API. It is a local and demo tool in this version.
 - Duplicate deliveries are stored twice. GitHub can redeliver webhooks, and this version does not deduplicate on a delivery id.
 - Deployment status is only present when the payload carries a deployment_status block; a plain deployment event records the environment and leaves status empty.
-- One process, one SQLite file. Fine for a demo, not for real traffic.
+- One process, one database connection, no pool. Fine for a demo, not for real traffic.
 
 ## Tests
 
@@ -237,8 +278,8 @@ The webhook endpoint reads the event type from the X-GitHub-Event header. It han
 pytest
 ```
 
-29 tests cover signature accept and reject, one test per event type, the ignored responses, the services view against the full seed set, service detail, the 404 case, the event filters, and the dashboard page: seeded services and counts, the empty store, the read-only check, and HTML escaping. The metrics tests cover the frequency count, the median lead time, the seven day window cutoff, branch pushes left out of lead time, pushes with no later deployment, the empty store, the metrics endpoint against the seeded data for all three services, the 404 case, metrics in the service detail, and the metrics columns on the dashboard.
+35 tests cover signature accept and reject, one test per event type, the ignored responses, the services view against the full seed set, service detail, the 404 case, the event filters, and the dashboard page: seeded services and counts, the empty store, the read-only check, and HTML escaping. The metrics tests cover the frequency count, the median lead time, the seven day window cutoff, branch pushes left out of lead time, pushes with no later deployment, the empty store, the metrics endpoint against the seeded data for all three services, the 404 case, metrics in the service detail, and the metrics columns on the dashboard. The Postgres tests cover the same store behavior against a real server: the add and list round trip, the service and type filters, the empty store, the service counts with the last deployment, and the seeded services and metrics through the API with the same values as the SQLite run. They skip without DEVELOPER_INTELLIGENCE_TEST_DATABASE_URL set; run them with it pointed at a throwaway database, since the fixture drops and recreates the events table there.
 
 ## Roadmap
 
-1. Postgres storage behind the same store interface.
+No open items. The Postgres storage item is done; the roadmap is empty.
