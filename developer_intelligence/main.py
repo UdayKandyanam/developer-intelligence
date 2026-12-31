@@ -10,9 +10,22 @@ from .normalize import normalize_deployment, normalize_push, normalize_repositor
 from .store import Store
 
 DB_PATH = os.environ.get("DATABASE_PATH", "events.db")
+DATABASE_URL = os.environ.get("DATABASE_URL")
+
+
+def create_store():
+    """Postgres when DATABASE_URL is set, SQLite otherwise. Both stores
+    share the same interface, so the routes below do not care which one
+    is in use."""
+    if DATABASE_URL:
+        from .postgres_store import PostgresStore
+
+        return PostgresStore(DATABASE_URL)
+    return Store(DB_PATH)
+
 
 app = FastAPI(title="Developer Intelligence Platform")
-store = Store(DB_PATH)
+store = create_store()
 
 
 def verify_signature(secret, body, signature_header):
